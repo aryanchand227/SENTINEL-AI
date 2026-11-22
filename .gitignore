@@ -46,11 +46,8 @@ htmlcov/
 # Docker
 *.log
 
-# Artifacts (generated reports)
-artifacts/*.pdf
-artifacts/*.json
-artifacts/*.csv
-!artifacts/.gitkeep
+# Artifacts (generated runtime reports)
+artifacts/
 
 # Database
 *.db
