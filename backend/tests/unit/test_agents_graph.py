@@ -4,10 +4,13 @@ Unit tests for LangGraph Multi-Agent Investigation Workflow.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
 from backend.app.agents.graph import investigation_workflow
 from backend.app.agents.state import InvestigationState, ResolvedInvestigationContext
+from backend.app.nlp.intent_planner import IntentPlanner
 
 
 @pytest.mark.asyncio
@@ -98,3 +101,13 @@ async def test_workflow_invalid_query_clarification() -> None:
     final_resp = result.get("final_response", "")
     assert "Query Validation Failed / Clarification Required" in final_resp
     assert "Field 'secret_pass' is not permitted" in final_resp
+
+
+def test_intent_planner_uses_configured_provider_and_live_clock() -> None:
+    planner = IntentPlanner(provider="elasticsearch")
+    spec, _ = planner.plan_query("show failed logins in the last 12 hours")
+
+    assert spec.provider == "elasticsearch"
+    assert spec.time_range is not None
+    assert spec.time_range.end > datetime(2026, 11, 17, tzinfo=UTC)
+    assert abs((spec.time_range.end - spec.time_range.start).total_seconds() - 12 * 3600) < 5

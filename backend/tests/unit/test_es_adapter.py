@@ -187,3 +187,64 @@ async def test_es_get_field_mappings(mock_es_client: AsyncMock, es_settings: Set
     assert mappings["user.name"] == "keyword"
     assert mappings["user.id"] == "keyword"
     assert mappings["source.ip"] == "ip"
+
+
+@pytest.mark.asyncio
+async def test_es_search_normalizes_ecs_list_winlog_and_process(
+    mock_es_client: AsyncMock, es_settings: Settings
+) -> None:
+    mock_es_client.search.return_value = {
+        "_shards": {"total": 1, "successful": 1, "failed": 0},
+        "hits": {
+            "total": {"value": 1},
+            "hits": [
+                {
+                    "_id": "win-evt-4625",
+                    "_index": "logs-windows.security-default",
+                    "_source": {
+                        "@timestamp": "2026-11-28T10:00:00Z",
+                        "message": "An account failed to log on",
+                        "event": {
+                            "category": ["authentication"],
+                            "type": ["start"],
+                            "action": "logon-failed",
+                            "outcome": "failure",
+                        },
+                        "log": {"level": "error"},
+                        "winlog": {
+                            "event_id": "4625",
+                            "computer_name": "LAPTOP-WIN11",
+                            "event_data": {
+                                "TargetUserName": "aryan",
+                                "IpAddress": "10.0.0.5",
+                            },
+                        },
+                        "process": {
+                            "name": "powershell.exe",
+                            "pid": 4420,
+                            "command_line": "powershell -enc SQBFAFgA",
+                        },
+                        "destination": {"ip": "203.0.113.99", "port": 443},
+                        "host": {"os": {"name": "Windows 11"}},
+                    },
+                }
+            ],
+        },
+    }
+
+    provider = ElasticsearchProvider(client=mock_es_client, settings=es_settings)
+    res = await provider.search(SearchRequest())
+
+    assert len(res.events) == 1
+    ev = res.events[0]
+    assert ev.event.id == "win-evt-4625"
+    assert ev.event.category == EventCategory.AUTHENTICATION
+    assert ev.event.severity >= 75
+    assert ev.user is not None and ev.user.name == "aryan"
+    assert ev.source is not None and ev.source.ip == "10.0.0.5"
+    assert ev.host is not None and ev.host.name == "LAPTOP-WIN11"
+    assert ev.host.os is not None and ev.host.os.name == "Windows 11"
+    assert ev.process is not None and ev.process.name == "powershell.exe"
+    assert ev.destination is not None and ev.destination.ip == "203.0.113.99"
+    assert ev.sentinel.data_mode.value == "live"
+    assert ev.sentinel.source.provider == "elasticsearch"

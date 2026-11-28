@@ -9,13 +9,14 @@ import {
   Flame,
   CheckCircle2,
 } from 'lucide-react'
-import type { CanonicalSecurityEvent, Finding } from '../types'
+import type { CanonicalSecurityEvent, Finding, ProviderStatus } from '../types'
 
 interface OverviewDashboardProps {
   events: CanonicalSecurityEvent[]
   activeFindings: Finding[]
   reportsCount: number
   loading: boolean
+  providerStatus?: ProviderStatus | null
   onNavigateToChat: (query?: string) => void
   onNavigateToEvents: () => void
 }
@@ -25,11 +26,12 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   activeFindings,
   reportsCount,
   loading,
+  providerStatus,
   onNavigateToChat,
   onNavigateToEvents,
 }) => {
   // Aggregate severity counts directly from canonical events
-  const totalEvents = events.length || 94
+  const totalEvents = events.length
   const criticalCount = events.filter((e) => e.event.severity >= 100).length
   const highCount = events.filter((e) => e.event.severity >= 75 && e.event.severity < 100).length
   const mediumCount = events.filter((e) => e.event.severity >= 50 && e.event.severity < 75).length
@@ -43,13 +45,16 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   })
 
   // Calculate dynamic overall risk score (bounded 0-100)
-  const calculatedRisk = Math.min(
-    100,
-    Math.max(
-      20,
-      criticalCount * 15 + highCount * 8 + mediumCount * 3 + activeFindings.length * 10
-    )
-  )
+  const calculatedRisk =
+    events.length === 0 && activeFindings.length === 0
+      ? 0
+      : Math.min(
+          100,
+          Math.max(
+            10,
+            criticalCount * 15 + highCount * 8 + mediumCount * 3 + activeFindings.length * 10
+          )
+        )
 
   const quickScenarios = [
     {
@@ -89,7 +94,9 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
           </div>
           <h1 className="text-xl font-bold text-slate-100">Security Operations Center Dashboard</h1>
           <p className="text-xs text-slate-400 mt-1">
-            Real-time telemetry overview across simulated attack scenarios. Connected to Synthetic SIEM Provider.
+            {providerStatus && !providerStatus.is_synthetic
+              ? `Live security telemetry overview connected to ${providerStatus.provider.toUpperCase()} SIEM Provider.`
+              : 'Real-time telemetry overview across attack scenarios. Connected to Synthetic SIEM Provider.'}
           </p>
         </div>
 
@@ -114,7 +121,9 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
             <span className="text-2xl font-bold font-mono text-slate-100">
               {loading ? '...' : totalEvents}
             </span>
-            <span className="text-[11px] text-slate-400 ml-2">10 Scenarios</span>
+            <span className="text-[11px] text-slate-400 ml-2">
+              {providerStatus && !providerStatus.is_synthetic ? 'Indexed Events' : 'Telemetry Events'}
+            </span>
           </div>
         </div>
 
@@ -221,12 +230,20 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
             <div className="bg-slate-950/60 p-2.5 rounded border border-slate-800">
               <span className="text-[10px] text-slate-400 block">Threat Level</span>
               <span className="font-semibold text-orange-400">
-                {calculatedRisk >= 75 ? 'CRITICAL' : calculatedRisk >= 50 ? 'HIGH' : 'ELEVATED'}
+                {calculatedRisk >= 75
+                  ? 'CRITICAL'
+                  : calculatedRisk >= 50
+                  ? 'HIGH'
+                  : calculatedRisk >= 20
+                  ? 'ELEVATED'
+                  : 'NORMAL'}
               </span>
             </div>
             <div className="bg-slate-950/60 p-2.5 rounded border border-slate-800">
               <span className="text-[10px] text-slate-400 block">MITRE Techniques</span>
-              <span className="font-semibold text-slate-200">12 Mapped</span>
+              <span className="font-semibold text-slate-200">
+                {activeFindings.length > 0 ? `${activeFindings.length} Matched` : 'Engine Ready'}
+              </span>
             </div>
             <div className="bg-slate-950/60 p-2.5 rounded border border-slate-800">
               <span className="text-[10px] text-slate-400 block">Correlation Rules</span>
@@ -251,7 +268,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                 .sort((a, b) => b[1] - a[1])
                 .slice(0, 5)
                 .map(([category, count]) => {
-                  const pct = Math.round((count / totalEvents) * 100)
+                  const pct = totalEvents > 0 ? Math.round((count / totalEvents) * 100) : 0
                   return (
                     <div key={category} className="space-y-1">
                       <div className="flex justify-between text-xs font-medium">
@@ -271,16 +288,18 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                 })
             ) : (
               <div className="text-xs text-slate-400 py-6 text-center">
-                Loading telemetry categories...
+                {loading
+                  ? 'Loading telemetry categories...'
+                  : 'No telemetry events indexed in current query window.'}
               </div>
             )}
           </div>
         </div>
       </div>
 
-      {/* Quick Scenario Launchers */}
+      {/* Quick Investigation Launchers */}
       <div className="bg-slate-900 border border-slate-800 p-5 rounded-xl space-y-3">
-        <h2 className="text-sm font-bold text-slate-100">Repeatable SOC Attack Scenarios (Appendix B)</h2>
+        <h2 className="text-sm font-bold text-slate-100">Quick SOC Hunt Queries</h2>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
           {quickScenarios.map((sc, i) => (
             <button

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime, timedelta
+from typing import Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -42,8 +43,23 @@ class IntentPlanner:
     Resolves multi-turn references against prior investigation context.
     """
 
-    def __init__(self, base_time: datetime | None = None) -> None:
-        self._base_time = base_time or datetime(2026, 11, 16, 0, 0, 0, tzinfo=UTC)
+    def __init__(
+        self,
+        base_time: datetime | None = None,
+        provider: str = "synthetic",
+    ) -> None:
+        self._provider: Literal["synthetic", "elasticsearch", "wazuh"] = (
+            cast(Literal["synthetic", "elasticsearch", "wazuh"], provider)
+            if provider in ("synthetic", "elasticsearch", "wazuh")
+            else "synthetic"
+        )
+        if base_time is not None:
+            self._base_time = base_time
+        elif self._provider == "synthetic":
+            # Reproducible clock aligned with synthetic scenario timestamps
+            self._base_time = datetime(2026, 11, 16, 0, 0, 0, tzinfo=UTC)
+        else:
+            self._base_time = datetime.now(UTC)
 
     def plan_query(
         self,
@@ -80,7 +96,7 @@ class IntentPlanner:
                     )
 
             spec = SentinelQuerySpec(
-                provider="synthetic",
+                provider=self._provider,
                 time_range=time_range,
                 filters=filters,
                 sort_field="@timestamp",
@@ -104,7 +120,7 @@ class IntentPlanner:
             ]
 
             spec = SentinelQuerySpec(
-                provider="synthetic",
+                provider=self._provider,
                 time_range=time_range,
                 filters=filters,
                 aggregations=aggs,
@@ -118,7 +134,7 @@ class IntentPlanner:
         # Top IPs / source IP aggregation
         if "source ip" in lower or "top ip" in lower:
             spec = SentinelQuerySpec(
-                provider="synthetic",
+                provider=self._provider,
                 time_range=time_range,
                 filters=context.prior_spec.filters if context and context.prior_spec else [],
                 aggregations=[
@@ -134,7 +150,7 @@ class IntentPlanner:
         # Malware investigation
         if "malware" in lower or "trojan" in lower:
             spec = SentinelQuerySpec(
-                provider="synthetic",
+                provider=self._provider,
                 time_range=time_range,
                 filters=[
                     QueryFilter(
@@ -151,7 +167,7 @@ class IntentPlanner:
         # Suspicious PowerShell execution
         if "powershell" in lower or "process" in lower:
             spec = SentinelQuerySpec(
-                provider="synthetic",
+                provider=self._provider,
                 time_range=time_range,
                 filters=[
                     QueryFilter(
@@ -167,7 +183,7 @@ class IntentPlanner:
 
         # Generic default query: all security alerts / events in time window
         spec = SentinelQuerySpec(
-            provider="synthetic",
+            provider=self._provider,
             time_range=time_range,
             filters=[],
             aggregations=[

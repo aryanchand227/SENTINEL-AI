@@ -14,6 +14,7 @@ interface InvestigationWorkspaceProps {
   investigationId: string | null
   activeFindings: Finding[]
   activeEvidenceIds: string[]
+  providerName?: string
   onGenerateReport: (format: 'pdf' | 'json' | 'csv') => Promise<void>
   reportGenerating: boolean
   onNavigateToChat: (query?: string) => void
@@ -24,6 +25,7 @@ export const InvestigationWorkspace: React.FC<InvestigationWorkspaceProps> = ({
   investigationId,
   activeFindings,
   activeEvidenceIds,
+  providerName,
   onGenerateReport,
   reportGenerating,
   onNavigateToChat,
@@ -67,7 +69,7 @@ export const InvestigationWorkspace: React.FC<InvestigationWorkspaceProps> = ({
           </span>
 
           <span className="bg-slate-800 text-slate-300 border border-slate-700 px-3 py-1 rounded-full text-xs font-mono">
-            Provider: synthetic
+            Provider: {providerName || 'detecting...'}
           </span>
 
           {investigationId && (
@@ -90,7 +92,7 @@ export const InvestigationWorkspace: React.FC<InvestigationWorkspaceProps> = ({
           <Briefcase className="w-10 h-10 text-slate-600 mx-auto" />
           <h3 className="text-sm font-bold text-slate-200">No Active Investigation Loaded</h3>
           <p className="text-xs text-slate-400">
-            Submit an investigation prompt in the AI Assistant or select an attack scenario to initialize an evidence-backed case workspace.
+            Submit an investigation prompt in the AI Assistant or start a hunt query to initialize an evidence-backed case workspace.
           </p>
           <button
             onClick={() => onNavigateToChat('Find accounts with failed logins in the last 24 hours.')}

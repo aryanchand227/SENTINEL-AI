@@ -16,6 +16,8 @@ from sqlalchemy import text
 
 from backend.app.core.config import get_settings
 from backend.app.persistence.database import get_engine
+from backend.app.siem.provider_interface import ProviderStatus
+from backend.app.siem.registry import get_provider_registry
 
 router = APIRouter()
 
@@ -60,11 +62,21 @@ async def readiness() -> ReadinessResponse:
     except Exception as e:
         checks["database"] = f"error: {str(e)[:50]}"
 
-    # Provider check
+    # Provider check — live health verification for configured SIEM provider
     if settings.is_synthetic_mode():
         checks["provider"] = "ok"
     else:
-        checks["provider"] = "not_configured"
+        try:
+            provider = get_provider_registry(settings).get_provider()
+            prov_health = await provider.health_check()
+            if prov_health.status == ProviderStatus.HEALTHY:
+                checks["provider"] = "ok"
+            else:
+                checks["provider"] = (
+                    f"{prov_health.status.value}: {(prov_health.message or '')[:80]}"
+                )
+        except Exception as e:
+            checks["provider"] = f"error: {str(e)[:80]}"
 
     overall = "ready" if all(v == "ok" for v in checks.values()) else "degraded"
 

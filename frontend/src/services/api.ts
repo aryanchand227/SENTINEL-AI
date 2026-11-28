@@ -93,10 +93,14 @@ export async function fetchCurrentUser(): Promise<UserProfile> {
 }
 
 // --- Conversations & Chat ---
-export async function createConversation(title = 'New Investigation'): Promise<Conversation> {
+export async function createConversation(
+  title = 'New Investigation',
+  provider = 'synthetic',
+  dataMode = 'synthetic'
+): Promise<Conversation> {
   return apiFetch<Conversation>('/conversations', {
     method: 'POST',
-    body: JSON.stringify({ title, provider: 'synthetic', data_mode: 'synthetic' }),
+    body: JSON.stringify({ title, provider, data_mode: dataMode }),
   })
 }
 
@@ -127,6 +131,7 @@ export async function sendChatMessage(
 
 // --- Query Execution & Event Explorer ---
 export interface SqsQueryOptions {
+  provider?: string
   timeStart?: string
   timeEnd?: string
   filters?: Array<{ field: string; operator: string; value: any }>
@@ -145,7 +150,7 @@ export async function executeSqsQuery(
   const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
 
   const spec = {
-    provider: 'synthetic',
+    provider: options.provider || 'synthetic',
     time_range: {
       start: options.timeStart || sevenDaysAgo.toISOString(),
       end: options.timeEnd || now.toISOString(),

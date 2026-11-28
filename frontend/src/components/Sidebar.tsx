@@ -22,6 +22,7 @@ export type NavTab =
 interface SidebarProps {
   activeTab: NavTab
   onSelectTab: (tab: NavTab) => void
+  eventsCount: number
   activeFindingsCount: number
   reportsCount: number
 }
@@ -29,6 +30,7 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
   onSelectTab,
+  eventsCount,
   activeFindingsCount,
   reportsCount,
 }) => {
@@ -49,7 +51,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'events' as NavTab,
       label: 'Security Event Explorer',
       icon: Search,
-      badge: '94 events',
+      badge: eventsCount > 0 ? `${eventsCount} events` : null,
     },
     {
       id: 'investigation' as NavTab,

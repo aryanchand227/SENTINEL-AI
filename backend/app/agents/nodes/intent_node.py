@@ -44,8 +44,8 @@ async def plan_intent_node(state: InvestigationState) -> dict[str, Any]:
             prior_evidence_ids=resolved_context.prior_evidence_ids,
         )
 
-    # 1. Deterministic baseline planning
-    planner = IntentPlanner()
+    # 1. Deterministic baseline planning (uses live UTC clock when provider != synthetic)
+    planner = IntentPlanner(provider=provider_name)
     sqs, intent_summary = planner.plan_query(user_query, planner_ctx)
 
     # 2. Optional LLM Intent & Entity Enrichment via Groq

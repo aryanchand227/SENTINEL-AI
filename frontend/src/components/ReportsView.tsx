@@ -5,12 +5,13 @@ import {
   AlertTriangle,
   Hash,
 } from 'lucide-react'
-import type { ReportItem } from '../types'
+import type { ProviderStatus, ReportItem } from '../types'
 import { getReportDownloadUrl } from '../services/api'
 
 interface ReportsViewProps {
   reports: ReportItem[]
   activeInvestigationId: string | null
+  providerStatus?: ProviderStatus | null
   onGenerateReport: (format: 'pdf' | 'json' | 'csv') => Promise<void>
   reportGenerating: boolean
 }
@@ -18,9 +19,12 @@ interface ReportsViewProps {
 export const ReportsView: React.FC<ReportsViewProps> = ({
   reports,
   activeInvestigationId,
+  providerStatus,
   onGenerateReport,
   reportGenerating,
 }) => {
+  const isSynthetic = providerStatus?.is_synthetic ?? true
+
   return (
     <div className="p-6 space-y-6 overflow-y-auto max-w-7xl mx-auto w-full">
       {/* Header */}
@@ -52,18 +56,32 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
       </div>
 
-      {/* Mandatory Synthetic Data Notice */}
-      <div className="bg-red-950/40 border border-red-800/80 p-4 rounded-xl flex items-start gap-3">
-        <AlertTriangle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
-        <div className="text-xs space-y-1">
-          <span className="font-bold text-red-300 uppercase tracking-wider">
-            Mandatory Report Integrity Notice (Section 16)
-          </span>
-          <p className="text-red-200/90 leading-relaxed">
-            All generated PDF reports feature a mandatory <strong>SYNTHETIC DATA</strong> watermark and header disclosure. CSV exports enforce formula-injection defense by escaping user-controlled string prefixes (<code>=</code>, <code>+</code>, <code>-</code>, <code>@</code>, <code>\t</code>).
-          </p>
+      {/* Telemetry Mode & Integrity Notice */}
+      {isSynthetic ? (
+        <div className="bg-red-950/40 border border-red-800/80 p-4 rounded-xl flex items-start gap-3">
+          <AlertTriangle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+          <div className="text-xs space-y-1">
+            <span className="font-bold text-red-300 uppercase tracking-wider">
+              Mandatory Report Integrity Notice (Section 16)
+            </span>
+            <p className="text-red-200/90 leading-relaxed">
+              All generated PDF reports feature a mandatory <strong>SYNTHETIC DATA</strong> watermark and header disclosure. CSV exports enforce formula-injection defense by escaping user-controlled string prefixes (<code>=</code>, <code>+</code>, <code>-</code>, <code>@</code>, <code>\t</code>).
+            </p>
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="bg-emerald-950/30 border border-emerald-800/70 p-4 rounded-xl flex items-start gap-3">
+          <FileText className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+          <div className="text-xs space-y-1">
+            <span className="font-bold text-emerald-300 uppercase tracking-wider">
+              Live SIEM Report Provenance ({providerStatus?.provider})
+            </span>
+            <p className="text-emerald-100/85 leading-relaxed">
+              Reports include SHA-256 verification digests tied to verified live telemetry evidence IDs. CSV exports enforce formula-injection defense by escaping user-controlled string prefixes (<code>=</code>, <code>+</code>, <code>-</code>, <code>@</code>, <code>\t</code>).
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Reports Table / List */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
@@ -98,8 +116,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800">
                         {rep.format}
                       </span>
-                      <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-red-950 text-red-300 border border-red-800">
-                        SYNTHETIC
+                      <span
+                        className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${
+                          rep.data_mode === 'synthetic'
+                            ? 'bg-red-950 text-red-300 border-red-800'
+                            : 'bg-emerald-950 text-emerald-300 border-emerald-800'
+                        }`}
+                      >
+                        {rep.data_mode}
                       </span>
                     </div>
 

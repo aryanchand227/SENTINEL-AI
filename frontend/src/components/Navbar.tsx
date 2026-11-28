@@ -28,7 +28,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   return (
     <header className="flex items-center justify-between px-6 py-3 bg-slate-900 border-b border-slate-800 text-slate-100 select-none">
-      {/* Brand & Synthetic Badge */}
+      {/* Brand & Telemetry Mode Badge */}
       <div className="flex items-center gap-4">
         <div className="flex items-center gap-2.5">
           <Shield className="w-6 h-6 text-sky-400" />
@@ -38,14 +38,32 @@ export const Navbar: React.FC<NavbarProps> = ({
           </span>
         </div>
 
-        {/* Mandatory Section 3 & 16 Synthetic Disclosure Badge */}
-        <div
-          title="Mandatory Disclosure: Synthetic SIEM telemetry is active. All events and alerts are simulated security scenarios."
-          className="flex items-center gap-1.5 bg-red-950/80 border border-red-600/80 text-red-300 px-3 py-1 rounded-full text-xs font-bold tracking-wider"
-        >
-          <AlertTriangle className="w-3.5 h-3.5 text-red-400 animate-pulse" />
-          <span>SYNTHETIC DATA MODE</span>
-        </div>
+        {/* Telemetry Data Mode Badge */}
+        {providerStatus === null ? (
+          <div
+            title="Resolving active SIEM provider and telemetry mode."
+            className="flex items-center gap-1.5 bg-slate-800 border border-slate-700 text-slate-300 px-3 py-1 rounded-full text-xs font-bold tracking-wider"
+          >
+            <Database className="w-3.5 h-3.5 text-sky-400" />
+            <span>CONNECTING SIEM</span>
+          </div>
+        ) : providerStatus.is_synthetic ? (
+          <div
+            title="Mandatory Disclosure: Synthetic SIEM telemetry is active. All events and alerts are simulated security scenarios."
+            className="flex items-center gap-1.5 bg-red-950/80 border border-red-600/80 text-red-300 px-3 py-1 rounded-full text-xs font-bold tracking-wider"
+          >
+            <AlertTriangle className="w-3.5 h-3.5 text-red-400 animate-pulse" />
+            <span>SYNTHETIC DATA MODE</span>
+          </div>
+        ) : (
+          <div
+            title={`Live SIEM telemetry active (${providerStatus.provider}). Queries execute against live security logs.`}
+            className="flex items-center gap-1.5 bg-emerald-950/80 border border-emerald-600/80 text-emerald-300 px-3 py-1 rounded-full text-xs font-bold tracking-wider"
+          >
+            <CheckCircle className="w-3.5 h-3.5 text-emerald-400" />
+            <span>LIVE SIEM MODE</span>
+          </div>
+        )}
       </div>
 
       {/* Status Indicators & Profile */}
@@ -55,7 +73,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <Database className="w-3.5 h-3.5 text-sky-400" />
           <span>Provider:</span>
           <span className="text-slate-100 font-mono font-semibold">
-            {providerStatus?.provider || 'synthetic'}
+            {providerStatus?.provider || 'detecting...'}
           </span>
         </div>
 

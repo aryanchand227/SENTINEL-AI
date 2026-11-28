@@ -150,7 +150,7 @@ export const ChatAssistant: React.FC<ChatAssistantProps> = ({
               Conversational SIEM Assistant Ready
             </h2>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Ask natural-language SOC inquiries to search simulated security telemetry, evaluate multi-turn attack hypotheses, verify forensic evidence, and generate immutable incident reports.
+              Ask natural-language SOC inquiries to search security telemetry, evaluate multi-turn attack hypotheses, verify forensic evidence, and generate immutable incident reports.
             </p>
 
             <div className="pt-2">

@@ -18,12 +18,21 @@ from elasticsearch import ApiError, AsyncElasticsearch, ConnectionError, Connect
 
 from backend.app.core.config import Settings, get_settings
 from backend.app.domain.events import (
+    AgentFields,
     DataMode,
+    DestinationFields,
     EventCategory,
     EventFields,
     EventKind,
     EventOutcome,
+    FileFields,
+    FileHash,
     HostFields,
+    HostOS,
+    NetworkFields,
+    ObserverFields,
+    ProcessFields,
+    RuleFields,
     SecurityEvent,
     SentinelMetadata,
     SentinelSource,
@@ -45,8 +54,32 @@ from backend.app.siem.provider_interface import (
 logger = logging.getLogger(__name__)
 
 
+def _first_str(val: Any, default: str = "") -> str:
+    """Safely extract a single string whether ECS provides a scalar or list."""
+    if isinstance(val, list):
+        return str(val[0]) if val else default
+    if val is None:
+        return default
+    return str(val)
+
+
+def _infer_severity(raw_ev: dict[str, Any], source: dict[str, Any]) -> int:
+    """Resolve numeric ECS severity (0-100) from event.severity or log.level."""
+    sev = raw_ev.get("severity")
+    if isinstance(sev, (int, float)):
+        return max(0, min(100, int(sev)))
+    level = _first_str(source.get("log", {}).get("level")).lower()
+    if level in ("critical", "fatal", "emerg", "alert"):
+        return 100
+    if level in ("error", "err", "high"):
+        return 75
+    if level in ("warning", "warn", "medium"):
+        return 50
+    return 25
+
+
 def _normalize_es_hit(hit: dict[str, Any]) -> SecurityEvent:
-    """Normalize a raw Elasticsearch hit into a canonical SecurityEvent."""
+    """Normalize a raw Elasticsearch hit (ECS / Winlogbeat / Elastic Agent) into a SecurityEvent."""
     source = hit.get("_source", {})
     doc_id = hit.get("_id", "unknown")
     index_name = hit.get("_index", "unknown")
@@ -55,71 +88,174 @@ def _normalize_es_hit(hit: dict[str, Any]) -> SecurityEvent:
     ts_raw = source.get("@timestamp") or source.get("timestamp")
     if ts_raw:
         try:
-            timestamp = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+            timestamp = datetime.fromisoformat(str(ts_raw).replace("Z", "+00:00"))
         except (ValueError, TypeError):
             timestamp = datetime.now(UTC)
     else:
         timestamp = datetime.now(UTC)
 
-    # Event fields
+    # Event fields (handle ECS list or scalar values safely)
     raw_ev = source.get("event", {})
+    winlog = source.get("winlog", {})
+    winlog_data = winlog.get("event_data", {}) if isinstance(winlog, dict) else {}
     eid = raw_ev.get("id") or doc_id
 
-    # Parse Category safely
-    cat_str = raw_ev.get("category", "authentication").lower()
+    kind_str = _first_str(raw_ev.get("kind"), "event").lower()
     try:
-        category = EventCategory(cat_str)
+        kind = EventKind(kind_str)
     except ValueError:
-        category = EventCategory.AUTHENTICATION
+        kind = EventKind.EVENT
 
-    # Parse Outcome safely
-    out_str = raw_ev.get("outcome")
+    cat_candidates = raw_ev.get("category")
+    category = EventCategory.AUTHENTICATION
+    if isinstance(cat_candidates, list):
+        for candidate in cat_candidates:
+            try:
+                category = EventCategory(str(candidate).lower())
+                break
+            except ValueError:
+                continue
+    elif cat_candidates:
+        try:
+            category = EventCategory(str(cat_candidates).lower())
+        except ValueError:
+            category = EventCategory.AUTHENTICATION
+
+    out_str = _first_str(raw_ev.get("outcome")).lower()
     outcome = None
     if out_str:
         try:
-            outcome = EventOutcome(out_str.lower())
+            outcome = EventOutcome(out_str)
         except ValueError:
             outcome = EventOutcome.UNKNOWN
 
+    ev_type = _first_str(raw_ev.get("type")) or None
+    ev_action = _first_str(raw_ev.get("action")) or (
+        f"winlog_{winlog.get('event_id')}" if winlog.get("event_id") else None
+    )
+
     ev_fields = EventFields(
         id=str(eid),
-        kind=EventKind.EVENT,
+        kind=kind,
         category=category,
-        type=raw_ev.get("type"),
-        action=raw_ev.get("action"),
+        type=ev_type,
+        action=ev_action,
         outcome=outcome,
-        severity=int(raw_ev.get("severity", 25)),
+        severity=_infer_severity(raw_ev, source),
         created=timestamp,
     )
 
-    # Source & User & Host groups
+    # Source & Destination
     raw_src = source.get("source", {})
+    src_ip = raw_src.get("ip") or winlog_data.get("IpAddress")
     src_fields = (
         SourceFields(
-            ip=raw_src.get("ip"),
+            ip=src_ip,
             port=raw_src.get("port"),
         )
-        if raw_src
+        if src_ip or raw_src.get("port")
         else None
     )
 
+    raw_dst = source.get("destination", {})
+    dst_fields = (
+        DestinationFields(
+            ip=raw_dst.get("ip"),
+            port=raw_dst.get("port"),
+        )
+        if raw_dst and (raw_dst.get("ip") or raw_dst.get("port"))
+        else None
+    )
+
+    # User (with Winlogbeat TargetUserName fallback)
     raw_user = source.get("user", {})
+    user_name = raw_user.get("name") or winlog_data.get("TargetUserName")
     user_fields = (
         UserFields(
-            name=raw_user.get("name"),
+            name=user_name,
             id=raw_user.get("id"),
         )
-        if raw_user
+        if user_name or raw_user.get("id")
         else None
     )
 
+    # Host
     raw_host = source.get("host", {})
+    host_name = raw_host.get("name") or winlog.get("computer_name")
+    raw_os = raw_host.get("os", {})
+    host_os = (
+        HostOS(name=raw_os.get("name"))
+        if isinstance(raw_os, dict) and raw_os.get("name")
+        else None
+    )
     host_fields = (
         HostFields(
-            name=raw_host.get("name"),
+            name=host_name,
             id=raw_host.get("id"),
+            os=host_os,
         )
-        if raw_host
+        if host_name or raw_host.get("id")
+        else None
+    )
+
+    # Process
+    raw_proc = source.get("process", {})
+    proc_fields = (
+        ProcessFields(
+            name=raw_proc.get("name"),
+            command_line=raw_proc.get("command_line"),
+            pid=raw_proc.get("pid"),
+        )
+        if raw_proc and (raw_proc.get("name") or raw_proc.get("command_line"))
+        else None
+    )
+
+    # File
+    raw_file = source.get("file", {})
+    raw_hash = raw_file.get("hash", {}) if isinstance(raw_file, dict) else {}
+    file_hash = (
+        FileHash(sha256=raw_hash.get("sha256"))
+        if isinstance(raw_hash, dict) and raw_hash.get("sha256")
+        else None
+    )
+    file_fields = (
+        FileFields(
+            path=raw_file.get("path"),
+            hash=file_hash,
+        )
+        if raw_file and (raw_file.get("path") or file_hash)
+        else None
+    )
+
+    # Network, Rule, Agent, Observer
+    raw_net = source.get("network", {})
+    net_fields = (
+        NetworkFields(protocol=_first_str(raw_net.get("protocol")) or None)
+        if raw_net and raw_net.get("protocol")
+        else None
+    )
+
+    raw_rule = source.get("rule", {})
+    rule_fields = (
+        RuleFields(
+            id=str(raw_rule.get("id")) if raw_rule.get("id") is not None else None,
+            name=raw_rule.get("name"),
+        )
+        if raw_rule and (raw_rule.get("id") is not None or raw_rule.get("name"))
+        else None
+    )
+
+    raw_agent = source.get("agent", {})
+    agent_fields = (
+        AgentFields(id=raw_agent.get("id"), name=raw_agent.get("name"))
+        if raw_agent and (raw_agent.get("id") or raw_agent.get("name"))
+        else None
+    )
+
+    raw_obs = source.get("observer", {})
+    obs_fields = (
+        ObserverFields(name=raw_obs.get("name"))
+        if raw_obs and raw_obs.get("name")
         else None
     )
 
@@ -138,8 +274,15 @@ def _normalize_es_hit(hit: dict[str, Any]) -> SecurityEvent:
         event=ev_fields,
         message=source.get("message"),
         source=src_fields,
+        destination=dst_fields,
         user=user_fields,
         host=host_fields,
+        process=proc_fields,
+        file=file_fields,
+        network=net_fields,
+        rule=rule_fields,
+        agent=agent_fields,
+        observer=obs_fields,
         sentinel=meta,
     )
 

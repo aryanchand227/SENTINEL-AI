@@ -113,16 +113,24 @@ export default function App() {
         setUser(profile)
 
         // 3. Provider status (now authenticated)
+        let provStatus: ProviderStatus | null = null
         try {
-          const provStatus = await fetchProviderStatus()
+          provStatus = await fetchProviderStatus()
           setProviderStatus(provStatus)
         } catch (provErr: any) {
           console.warn('Provider status notice:', provErr)
         }
 
+        const activeProvider = provStatus?.provider || 'synthetic'
+        const activeDataMode = provStatus?.data_mode || 'synthetic'
+
         // 4. Create or load initial investigation conversation
         try {
-          const conv = await createConversation('Initial SOC Incident Investigation')
+          const conv = await createConversation(
+            'Initial SOC Incident Investigation',
+            activeProvider,
+            activeDataMode
+          )
           setConversation(conv)
         } catch (convErr: any) {
           console.warn('Conversation init notice:', convErr)
@@ -130,14 +138,18 @@ export default function App() {
 
         // 5. Load initial security telemetry via live backend SQS query
         try {
-          const queryRes = await executeSqsQuery({ pageSize: 100, intent: 'Initial SOC telemetry load' })
+          const queryRes = await executeSqsQuery({
+            provider: activeProvider,
+            pageSize: 100,
+            intent: 'Initial SOC telemetry load',
+          })
           setEvents(queryRes.events || [])
           addAuditRecord(
             'QueryExecution',
-            'SyntheticProvider',
+            activeProvider,
             'success',
             queryRes.metadata.took_ms,
-            `Loaded ${queryRes.metadata.total_hits} canonical events across 10 scenarios`
+            `Loaded ${queryRes.metadata.total_hits} canonical events via ${activeProvider}`
           )
         } catch (queryErr: any) {
           console.warn('Initial event load notice:', queryErr)
@@ -165,10 +177,29 @@ export default function App() {
     setErrorMsg(null)
     const t0 = performance.now()
 
+    if (!getAuthToken()) {
+      try {
+        const authRes = await login('analyst@sentinel.ai', 'Sentinel123!')
+        setUser({
+          id: authRes.user_id,
+          email: authRes.email,
+          display_name: authRes.display_name,
+          role: authRes.role,
+          is_active: true,
+        })
+      } catch {
+        // Defer to conversation call if backend auth fails
+      }
+    }
+
     let activeConv = conversation
     if (!activeConv) {
       try {
-        activeConv = await createConversation('SOC Incident Investigation')
+        activeConv = await createConversation(
+          'SOC Incident Investigation',
+          providerStatus?.provider || 'synthetic',
+          providerStatus?.data_mode || 'synthetic'
+        )
         setConversation(activeConv)
       } catch (convErr: any) {
         setErrorMsg('Failed to initialize conversation: ' + (convErr.message || String(convErr)))
@@ -270,6 +301,7 @@ export default function App() {
         <Sidebar
           activeTab={activeTab}
           onSelectTab={setActiveTab}
+          eventsCount={events.length}
           activeFindingsCount={activeFindings.length}
           reportsCount={reports.length}
         />
@@ -281,6 +313,7 @@ export default function App() {
               activeFindings={activeFindings}
               reportsCount={reports.length}
               loading={loading}
+              providerStatus={providerStatus}
               onNavigateToChat={(query) => {
                 setActiveTab('chat')
                 if (query) handleSendMessage(query)
@@ -320,6 +353,7 @@ export default function App() {
               investigationId={activeInvestigationId}
               activeFindings={activeFindings}
               activeEvidenceIds={activeEvidenceIds}
+              providerName={providerStatus?.provider}
               onGenerateReport={handleGenerateReport}
               reportGenerating={reportGenerating}
               onNavigateToChat={(query) => {
@@ -338,6 +372,7 @@ export default function App() {
             <ReportsView
               reports={reports}
               activeInvestigationId={activeInvestigationId}
+              providerStatus={providerStatus}
               onGenerateReport={handleGenerateReport}
               reportGenerating={reportGenerating}
             />
