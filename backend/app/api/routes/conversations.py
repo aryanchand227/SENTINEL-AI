@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.dependencies import get_current_user, get_siem_provider
 from backend.app.core.config import Settings, get_settings
-from backend.app.nlp.intent_planner import IntentPlanner, InvestigationContext
+from backend.app.nlp.intent_planner import InvestigationContext
 from backend.app.persistence.database import get_db_session
 from backend.app.persistence.models import (
     Conversation,
@@ -43,7 +43,6 @@ from backend.app.schemas.chat import (
 from backend.app.siem.provider_interface import ProviderInterface
 
 router = APIRouter()
-planner = IntentPlanner()
 validator = QueryValidator()
 
 
@@ -331,19 +330,42 @@ async def chat_turn(
         )
         session.add(db_finding)
 
-    # 9. Follow-up suggestions
-    if "success" in str(query_spec.filters if query_spec else []):
+    # 9. Context-aware follow-up suggestions
+    filters_str = str(query_spec.filters if query_spec else []).lower()
+    if "success" in filters_str:
         suggestions = [
-            "Investigate host activity for these accounts",
-            "Look for evidence of lateral movement",
-            "Generate a report for this investigation",
+            "Show PowerShell and process activity in the last 24 hours.",
+            "Show recent IAM and credential manager events.",
+            "Generate a report for this investigation.",
+        ]
+    elif "process" in filters_str:
+        suggestions = [
+            "Show failed logins or authentication activity in the last 24 hours.",
+            "Show recent IAM or file cryptographic activity.",
+            "Generate a report for this investigation.",
+        ]
+    elif "iam" in filters_str or "file" in filters_str:
+        suggestions = [
+            "Show PowerShell and process activity in the last 24 hours.",
+            "Show authentication events in the last 24 hours.",
+            "Generate a report for this investigation.",
+        ]
+    elif "failure" in filters_str or "authentication" in filters_str:
+        suggestions = [
+            "Did any of those accounts log in successfully afterwards?",
+            "Show top source IP addresses associated with those failures.",
+            "Generate a report for this investigation.",
         ]
     else:
         suggestions = [
-            "Did any of those accounts log in successfully afterwards?",
-            "Show the top source IP addresses associated with those failures.",
+            "Show failed logins or PowerShell activity in the last 24 hours.",
+            "Show recent IAM credential manager or file activity.",
             "Generate a report for this investigation.",
         ]
+
+    risk_assessment = workflow_res.get("risk_assessment")
+    attack_candidates = workflow_res.get("attack_candidates", [])
+    correlations = workflow_res.get("correlations", [])
 
     # 10. Record assistant response in messages
     meta = {
@@ -352,6 +374,12 @@ async def chat_turn(
         "query_spec": query_spec.model_dump(mode="json") if query_spec else None,
         "result_count": len(events),
         "findings": [f.model_dump(mode="json") for f in findings],
+        "provider": provider.name,
+        "data_mode": settings.sentinel_data_mode.value,
+        "risk_assessment": risk_assessment.model_dump(mode="json") if risk_assessment else None,
+        "attack_candidates": [c.model_dump(mode="json") for c in attack_candidates],
+        "correlations": [c.model_dump(mode="json") for c in correlations],
+        "follow_up_suggestions": suggestions,
     }
     asst_msg = Message(
         conversation_id=conv.id,

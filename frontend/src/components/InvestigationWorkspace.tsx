@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import {
   Briefcase,
   Shield,
@@ -7,14 +7,17 @@ import {
   CheckCircle2,
   Flame,
   ArrowRight,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react'
-import type { Finding } from '../types'
+import type { Finding, RiskAssessmentSummary } from '../types'
 
 interface InvestigationWorkspaceProps {
   investigationId: string | null
   activeFindings: Finding[]
   activeEvidenceIds: string[]
   providerName?: string
+  riskAssessment?: RiskAssessmentSummary | null
   onGenerateReport: (format: 'pdf' | 'json' | 'csv') => Promise<void>
   reportGenerating: boolean
   onNavigateToChat: (query?: string) => void
@@ -26,23 +29,40 @@ export const InvestigationWorkspace: React.FC<InvestigationWorkspaceProps> = ({
   activeFindings,
   activeEvidenceIds,
   providerName,
+  riskAssessment,
   onGenerateReport,
   reportGenerating,
   onNavigateToChat,
   onInspectEvidence,
 }) => {
-  // Transparent risk score calculation based on findings
+  const [showAllEvidence, setShowAllEvidence] = useState(false)
+  const [expandedFindings, setExpandedFindings] = useState<Record<number, boolean>>({})
+
+  // Prefer backend risk score for consistency with AI Chat; fall back gracefully
   const criticalFindings = activeFindings.filter((f) => f.severity === 'critical').length
   const highFindings = activeFindings.filter((f) => f.severity === 'high').length
   const mediumFindings = activeFindings.filter((f) => f.severity === 'medium').length
 
-  const score = Math.min(
-    100,
-    Math.max(
-      15,
-      criticalFindings * 35 + highFindings * 20 + mediumFindings * 10 + activeEvidenceIds.length * 2
-    )
-  )
+  const fallbackScore =
+    activeFindings.length === 0 && activeEvidenceIds.length === 0
+      ? 0
+      : Math.min(
+          100,
+          Math.max(
+            10,
+            criticalFindings * 35 + highFindings * 20 + mediumFindings * 10
+          )
+        )
+  const score = riskAssessment ? riskAssessment.score : fallbackScore
+  const riskLabel = riskAssessment
+    ? riskAssessment.severity.toUpperCase()
+    : score >= 75
+    ? 'CRITICAL'
+    : score >= 50
+    ? 'HIGH'
+    : score >= 20
+    ? 'MODERATE'
+    : 'LOW'
 
   return (
     <div className="p-6 space-y-6 overflow-y-auto max-w-7xl mx-auto w-full">
@@ -114,7 +134,7 @@ export const InvestigationWorkspace: React.FC<InvestigationWorkspaceProps> = ({
               </div>
               <div className="flex items-baseline gap-2">
                 <span className="text-3xl font-bold font-mono text-orange-400">{score}</span>
-                <span className="text-xs text-slate-400">/ 100 ({score >= 75 ? 'Critical' : score >= 50 ? 'High' : 'Moderate'})</span>
+                <span className="text-xs text-slate-400">/ 100 ({riskLabel})</span>
               </div>
               <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
                 <div
@@ -200,19 +220,48 @@ export const InvestigationWorkspace: React.FC<InvestigationWorkspaceProps> = ({
 
                       <p className="text-xs text-slate-300 leading-relaxed">{finding.description}</p>
 
-                      {/* Supporting evidence IDs */}
-                      <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center gap-1.5 text-[10px]">
-                        <span className="text-slate-400">Evidence IDs ({finding.evidence_ids.length}):</span>
-                        {finding.evidence_ids.map((eid) => (
-                          <button
-                            key={eid}
-                            onClick={() => onInspectEvidence?.(eid)}
-                            className="bg-slate-900 text-sky-400 hover:text-sky-300 font-mono px-1.5 py-0.5 rounded border border-slate-800 hover:border-sky-500 transition"
-                          >
-                            {eid}
-                          </button>
-                        ))}
-                      </div>
+                      {/* Supporting evidence IDs (collapsed drawer) */}
+                      {(() => {
+                        const isExpanded = !!expandedFindings[index]
+                        const visibleIds = isExpanded ? finding.evidence_ids : finding.evidence_ids.slice(0, 8)
+                        const remaining = Math.max(0, finding.evidence_ids.length - 8)
+                        return (
+                          <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center gap-1.5 text-[10px]">
+                            <span className="text-slate-400">Evidence IDs ({finding.evidence_ids.length}):</span>
+                            {visibleIds.map((eid) => (
+                              <button
+                                key={eid}
+                                type="button"
+                                onClick={() => onInspectEvidence?.(eid)}
+                                className="bg-slate-900 text-sky-400 hover:text-sky-300 font-mono px-1.5 py-0.5 rounded border border-slate-800 hover:border-sky-500 transition"
+                              >
+                                {eid}
+                              </button>
+                            ))}
+                            {remaining > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedFindings((prev) => ({ ...prev, [index]: !isExpanded }))
+                                }
+                                className="inline-flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-0.5 rounded border border-slate-700 transition"
+                              >
+                                {isExpanded ? (
+                                  <>
+                                    <ChevronUp className="w-3 h-3" />
+                                    <span>Collapse</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <ChevronDown className="w-3 h-3" />
+                                    <span>+{remaining} more</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        )
+                      })()}
                     </div>
                   )
                 })}
@@ -220,15 +269,37 @@ export const InvestigationWorkspace: React.FC<InvestigationWorkspaceProps> = ({
             )}
           </div>
 
-          {/* Evidence Inventory Cloud */}
+          {/* Evidence Inventory Cloud (Collapsed by default) */}
           <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
-            <h2 className="text-sm font-bold text-slate-100">
-              Supporting Evidence Inventory ({activeEvidenceIds.length} Event IDs)
-            </h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-slate-100">
+                Supporting Evidence Inventory ({activeEvidenceIds.length} Event IDs)
+              </h2>
+              {activeEvidenceIds.length > 12 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllEvidence((v) => !v)}
+                  className="inline-flex items-center gap-1 text-xs bg-slate-800 hover:bg-slate-700 text-sky-300 px-2.5 py-1 rounded-md border border-slate-700 transition"
+                >
+                  {showAllEvidence ? (
+                    <>
+                      <ChevronUp className="w-3.5 h-3.5" />
+                      <span>Show top 12</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="w-3.5 h-3.5" />
+                      <span>Show all {activeEvidenceIds.length}</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
             <div className="flex flex-wrap gap-2">
-              {activeEvidenceIds.map((eid) => (
+              {(showAllEvidence ? activeEvidenceIds : activeEvidenceIds.slice(0, 12)).map((eid) => (
                 <button
                   key={eid}
+                  type="button"
                   onClick={() => onInspectEvidence?.(eid)}
                   className="bg-slate-950 text-sky-400 hover:text-sky-300 font-mono text-xs px-2.5 py-1 rounded-md border border-slate-800 hover:border-sky-500 transition"
                 >

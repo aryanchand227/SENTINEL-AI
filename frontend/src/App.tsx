@@ -32,6 +32,7 @@ import type {
   MessageItem,
   ProviderStatus,
   ReportItem,
+  RiskAssessmentSummary,
   UserProfile,
 } from './types'
 
@@ -48,6 +49,11 @@ export default function App() {
   const [activeInvestigationId, setActiveInvestigationId] = useState<string | null>(null)
   const [activeFindings, setActiveFindings] = useState<Finding[]>([])
   const [activeEvidenceIds, setActiveEvidenceIds] = useState<string[]>([])
+  const [latestRiskAssessment, setLatestRiskAssessment] = useState<RiskAssessmentSummary | null>(null)
+  const [followUpSuggestions, setFollowUpSuggestions] = useState<string[]>([])
+  const [inspectedEventId, setInspectedEventId] = useState<string | null>(null)
+  const [inspectNonce, setInspectNonce] = useState(0)
+  const [totalIndexedHits, setTotalIndexedHits] = useState<number | null>(null)
   const [reports, setReports] = useState<ReportItem[]>([])
   const [events, setEvents] = useState<CanonicalSecurityEvent[]>([])
   const [auditRecords, setAuditRecords] = useState<AuditRecord[]>([])
@@ -144,6 +150,7 @@ export default function App() {
             intent: 'Initial SOC telemetry load',
           })
           setEvents(queryRes.events || [])
+          setTotalIndexedHits(queryRes.metadata?.total_hits ?? null)
           addAuditRecord(
             'QueryExecution',
             activeProvider,
@@ -223,10 +230,17 @@ export default function App() {
       setActiveInvestigationId(res.investigation_id)
       setActiveFindings(res.findings)
       setActiveEvidenceIds(res.evidence_ids)
+      setFollowUpSuggestions(res.follow_up_suggestions || [])
 
-      // Refresh message history from server for full metadata
+      // Refresh message history from server for full structured metadata
       const detail = await getConversationDetail(activeConv.id)
       setMessages(detail.messages)
+      const latestAssistant = [...detail.messages]
+        .reverse()
+        .find((m) => m.role === 'assistant' && m.metadata?.risk_assessment)
+      if (latestAssistant?.metadata?.risk_assessment) {
+        setLatestRiskAssessment(latestAssistant.metadata.risk_assessment)
+      }
 
       const elapsed = Math.round(performance.now() - t0)
       addAuditRecord(
@@ -281,7 +295,9 @@ export default function App() {
     addAuditRecord('AuthSignOut', 'AnalystSession', 'success')
   }
 
-  const handleInspectEvidence = (_evidenceId: string) => {
+  const handleInspectEvidence = (evidenceId: string) => {
+    setInspectedEventId(evidenceId)
+    setInspectNonce((n) => n + 1)
     setActiveTab('events')
   }
 
@@ -310,6 +326,7 @@ export default function App() {
           {activeTab === 'overview' && (
             <OverviewDashboard
               events={events}
+              totalHits={totalIndexedHits}
               activeFindings={activeFindings}
               reportsCount={reports.length}
               loading={loading}
@@ -330,6 +347,7 @@ export default function App() {
               activeInvestigationId={activeInvestigationId}
               activeFindings={activeFindings}
               activeEvidenceIds={activeEvidenceIds}
+              followUpSuggestions={followUpSuggestions}
               onSendMessage={handleSendMessage}
               onGenerateReport={handleGenerateReport}
               reportGenerating={reportGenerating}
@@ -339,8 +357,10 @@ export default function App() {
 
           {activeTab === 'events' && (
             <EventExplorer
+              key={inspectNonce}
               events={events}
               loading={loading}
+              initialEventId={inspectedEventId}
               onInvestigateEvent={(_id, details) => {
                 setActiveTab('chat')
                 handleSendMessage(details)
@@ -354,6 +374,7 @@ export default function App() {
               activeFindings={activeFindings}
               activeEvidenceIds={activeEvidenceIds}
               providerName={providerStatus?.provider}
+              riskAssessment={latestRiskAssessment}
               onGenerateReport={handleGenerateReport}
               reportGenerating={reportGenerating}
               onNavigateToChat={(query) => {
@@ -365,7 +386,7 @@ export default function App() {
           )}
 
           {activeTab === 'threats' && (
-            <ThreatAnalysis activeFindings={activeFindings} />
+            <ThreatAnalysis activeFindings={activeFindings} events={events} />
           )}
 
           {activeTab === 'reports' && (

@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import {
   FileText,
   Download,
@@ -6,7 +6,7 @@ import {
   Hash,
 } from 'lucide-react'
 import type { ProviderStatus, ReportItem } from '../types'
-import { getReportDownloadUrl } from '../services/api'
+import { downloadReportArtifact } from '../services/api'
 
 interface ReportsViewProps {
   reports: ReportItem[]
@@ -24,6 +24,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   reportGenerating,
 }) => {
   const isSynthetic = providerStatus?.is_synthetic ?? true
+  const [downloadingId, setDownloadingId] = useState<string | null>(null)
+  const [downloadError, setDownloadError] = useState<string | null>(null)
+
+  const handleDownload = async (rep: ReportItem) => {
+    setDownloadingId(rep.id)
+    setDownloadError(null)
+    try {
+      await downloadReportArtifact(rep.download_url, `${rep.id}.${rep.format}`)
+    } catch (err: any) {
+      setDownloadError(`Download failed for ${rep.id}: ${err.message || 'Authorization error'}`)
+    } finally {
+      setDownloadingId(null)
+    }
+  }
 
   return (
     <div className="p-6 space-y-6 overflow-y-auto max-w-7xl mx-auto w-full">
@@ -92,6 +106,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           <span className="text-xs font-mono text-slate-400">Read-Only Artifacts</span>
         </div>
 
+        {downloadError && (
+          <div className="bg-red-950/60 border border-red-800 px-3 py-2 rounded-lg text-xs text-red-300 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+            <span>{downloadError}</span>
+          </div>
+        )}
+
         {reports.length === 0 ? (
           <div className="text-center py-16 space-y-3">
             <FileText className="w-10 h-10 text-slate-600 mx-auto" />
@@ -103,7 +124,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         ) : (
           <div className="space-y-3">
             {reports.map((rep) => {
-              const downloadUrl = getReportDownloadUrl(rep.download_url)
+              const isDownloading = downloadingId === rep.id
 
               return (
                 <div
@@ -139,15 +160,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     </div>
                   </div>
 
-                  <a
-                    href={downloadUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center justify-center gap-1.5 bg-sky-600 hover:bg-sky-500 text-white px-4 py-2 rounded-lg text-xs font-semibold transition shrink-0 shadow-md shadow-sky-950"
+                  <button
+                    type="button"
+                    onClick={() => handleDownload(rep)}
+                    disabled={isDownloading}
+                    className="flex items-center justify-center gap-1.5 bg-sky-600 hover:bg-sky-500 text-white px-4 py-2 rounded-lg text-xs font-semibold transition shrink-0 shadow-md shadow-sky-950 disabled:opacity-50"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>Download Artifact</span>
-                  </a>
+                    <span>{isDownloading ? 'Downloading...' : 'Download Artifact'}</span>
+                  </button>
                 </div>
               )
             })}

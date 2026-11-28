@@ -38,7 +38,25 @@ class ElasticsearchDslCompiler:
             field_def = get_field_definition(field)
             is_text = field_def is not None and field_def.data_type == FieldDataType.TEXT
 
-            if operator == "eq":
+            if field == "event.id" and operator in ("eq", "in"):
+                id_values = value if isinstance(value, list) else [value]
+                source_clause = (
+                    {"terms": {"event.id": id_values}}
+                    if isinstance(value, list)
+                    else {"term": {"event.id": value}}
+                )
+                filters.append(
+                    {
+                        "bool": {
+                            "should": [
+                                {"ids": {"values": id_values}},
+                                source_clause,
+                            ],
+                            "minimum_should_match": 1,
+                        }
+                    }
+                )
+            elif operator == "eq":
                 filters.append({"term": {field: value}})
             elif operator == "in":
                 filters.append({"terms": {field: value}})

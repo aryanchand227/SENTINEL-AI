@@ -13,6 +13,7 @@ import type { CanonicalSecurityEvent, Finding, ProviderStatus } from '../types'
 
 interface OverviewDashboardProps {
   events: CanonicalSecurityEvent[]
+  totalHits?: number | null
   activeFindings: Finding[]
   reportsCount: number
   loading: boolean
@@ -23,6 +24,7 @@ interface OverviewDashboardProps {
 
 export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   events,
+  totalHits,
   activeFindings,
   reportsCount,
   loading,
@@ -122,7 +124,11 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
               {loading ? '...' : totalEvents}
             </span>
             <span className="text-[11px] text-slate-400 ml-2">
-              {providerStatus && !providerStatus.is_synthetic ? 'Indexed Events' : 'Telemetry Events'}
+              {providerStatus && !providerStatus.is_synthetic
+                ? totalHits && totalHits > totalEvents
+                  ? `of ${totalHits.toLocaleString()} indexed`
+                  : 'Indexed Events'
+                : 'Telemetry Events'}
             </span>
           </div>
         </div>
@@ -274,7 +280,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                       <div className="flex justify-between text-xs font-medium">
                         <span className="capitalize text-slate-300 font-mono">{category}</span>
                         <span className="text-slate-400">
-                          {count} events ({pct}%)
+                          {count} {count === 1 ? 'event' : 'events'} ({pct}%)
                         </span>
                       </div>
                       <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">

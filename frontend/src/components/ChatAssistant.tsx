@@ -6,9 +6,9 @@ import {
   Shield,
   AlertTriangle,
   FileText,
-  Sparkles,
 } from 'lucide-react'
 import type { MessageItem, Finding } from '../types'
+import { AssistantMessageContent } from './AssistantMessageContent'
 
 interface ChatAssistantProps {
   messages: MessageItem[]
@@ -17,6 +17,7 @@ interface ChatAssistantProps {
   activeInvestigationId: string | null
   activeFindings: Finding[]
   activeEvidenceIds: string[]
+  followUpSuggestions?: string[]
   onSendMessage: (query: string) => Promise<void>
   onGenerateReport: (format: 'pdf' | 'json' | 'csv') => Promise<void>
   reportGenerating: boolean
@@ -30,6 +31,7 @@ export const ChatAssistant: React.FC<ChatAssistantProps> = ({
   activeInvestigationId,
   activeFindings,
   activeEvidenceIds,
+  followUpSuggestions,
   onSendMessage,
   onGenerateReport,
   reportGenerating,
@@ -52,42 +54,43 @@ export const ChatAssistant: React.FC<ChatAssistantProps> = ({
 
   const exampleQueries = [
     'Find accounts with failed logins in the last 24 hours.',
-    'Did any of those accounts log in successfully afterwards?',
+    'Show failed logins or PowerShell activity in the last 12 hours.',
+    'Show recent IAM credential manager events in the last 24 hours.',
     'Show suspicious PowerShell execution with encoded commands.',
-    'Identify malware detection alerts and outbound connections.',
   ]
 
-  // Helper to split AI narrative assessment from structured markdown findings
-  const renderAssistantMessage = (content: string) => {
-    // If the message has an Analyst Assessment section, highlight it
-    const parts = content.split('\n\n')
-    const hasAnalystAssessment = content.includes('**Analyst Assessment:**')
+  const latestAssistantFollowUps = [...messages]
+    .reverse()
+    .find((m) => m.role === 'assistant' && m.metadata?.follow_up_suggestions?.length)
+    ?.metadata?.follow_up_suggestions
 
-    return (
-      <div className="space-y-3">
-        {hasAnalystAssessment ? (
-          <div className="bg-sky-950/40 border border-sky-800/60 p-3 rounded-lg text-sky-200 text-xs leading-relaxed">
-            <div className="flex items-center gap-1.5 text-sky-400 font-bold mb-1">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>AI Analyst Executive Assessment (Groq / Cloud LLM)</span>
-            </div>
-            <p className="whitespace-pre-wrap">{parts[0].replace('**Analyst Assessment:**', '').trim()}</p>
-          </div>
-        ) : null}
+  const activeFollowUps =
+    followUpSuggestions && followUpSuggestions.length > 0
+      ? followUpSuggestions
+      : latestAssistantFollowUps && latestAssistantFollowUps.length > 0
+      ? latestAssistantFollowUps
+      : [
+          'Show failed logins or PowerShell activity in the last 12 hours.',
+          'Show recent IAM credential manager events in the last 24 hours.',
+          'Generate a report for this investigation.',
+        ]
 
-        {/* Remainder of the response (findings, MITRE, SQS plan) */}
-        <div className="whitespace-pre-wrap text-slate-200 text-xs leading-relaxed font-sans">
-          {hasAnalystAssessment ? parts.slice(1).join('\n\n') : content}
-        </div>
-      </div>
-    )
+  const handleSuggestionClick = (sug: string) => {
+    if (loading || reportGenerating) return
+    if (/^generate\s+a\s+report/i.test(sug.trim())) {
+      if (activeInvestigationId) {
+        onGenerateReport('pdf')
+      }
+      return
+    }
+    onSendMessage(sug)
   }
 
   return (
     <div className="flex flex-col h-full bg-slate-950">
       {/* Top Investigation Status Bar */}
-      <div className="px-6 py-2.5 bg-slate-900 border-b border-slate-800 flex items-center justify-between text-xs">
-        <div className="flex items-center gap-3">
+      <div className="px-6 py-2.5 bg-slate-900 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-1.5 text-sky-400 font-medium">
             <Terminal className="w-4 h-4" />
             <span>Investigation Scope:</span>
@@ -113,6 +116,7 @@ export const ChatAssistant: React.FC<ChatAssistantProps> = ({
         {activeInvestigationId && (
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={() => onGenerateReport('pdf')}
               disabled={reportGenerating}
               className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-sky-400 border border-slate-700 px-2.5 py-1 rounded text-xs font-semibold transition disabled:opacity-50"
@@ -121,6 +125,7 @@ export const ChatAssistant: React.FC<ChatAssistantProps> = ({
               <span>Export PDF</span>
             </button>
             <button
+              type="button"
               onClick={() => onGenerateReport('json')}
               disabled={reportGenerating}
               className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 px-2.5 py-1 rounded text-xs font-semibold transition disabled:opacity-50"
@@ -140,10 +145,10 @@ export const ChatAssistant: React.FC<ChatAssistantProps> = ({
       )}
 
       {/* Messages Stream */}
-      <div className="flex-1 overflow-y-auto p-6 space-y-4">
+      <div className="flex-1 overflow-y-auto p-6 space-y-5">
         {messages.length === 0 && (
-          <div className="text-center py-16 max-w-xl mx-auto space-y-4">
-            <div className="w-12 h-12 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center mx-auto text-sky-400">
+          <div className="text-center py-14 max-w-2xl mx-auto space-y-4">
+            <div className="w-12 h-12 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center mx-auto text-sky-400 shadow-lg shadow-sky-950/30">
               <Shield className="w-6 h-6" />
             </div>
             <h2 className="text-lg font-bold text-slate-100">
@@ -154,17 +159,19 @@ export const ChatAssistant: React.FC<ChatAssistantProps> = ({
             </p>
 
             <div className="pt-2">
-              <span className="text-[11px] uppercase font-mono tracking-wider text-slate-400 block mb-2">
+              <span className="text-[11px] uppercase font-mono tracking-wider text-slate-400 block mb-2.5">
                 Example Analyst Inquiries
               </span>
-              <div className="flex flex-wrap gap-2 justify-center">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-left">
                 {exampleQueries.map((query, i) => (
                   <button
                     key={i}
+                    type="button"
                     onClick={() => onSendMessage(query)}
-                    className="bg-slate-900 hover:bg-slate-800 border border-slate-800 text-sky-400 text-xs px-3 py-1.5 rounded-full transition text-left"
+                    className="bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-sky-500/50 text-sky-300 text-xs px-3.5 py-2.5 rounded-xl transition flex items-start gap-2"
                   >
-                    "{query}"
+                    <Terminal className="w-3.5 h-3.5 text-sky-500 shrink-0 mt-0.5" />
+                    <span>{query}</span>
                   </button>
                 ))}
               </div>
@@ -181,18 +188,25 @@ export const ChatAssistant: React.FC<ChatAssistantProps> = ({
               className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} w-full`}
             >
               <div
-                className={`max-w-[85%] rounded-xl p-4 text-xs leading-relaxed ${
+                className={`rounded-2xl p-4 leading-relaxed ${
                   isUser
-                    ? 'bg-blue-600/20 border border-blue-500/40 text-blue-100'
-                    : 'bg-slate-900 border border-slate-800 text-slate-100 shadow-md'
+                    ? 'max-w-[80%] bg-blue-600/20 border border-blue-500/40 text-blue-100'
+                    : 'w-full max-w-4xl bg-slate-900/95 border border-slate-800 text-slate-100 shadow-xl'
                 }`}
               >
                 {/* Header tag */}
-                <div className="flex items-center justify-between gap-4 mb-2 pb-1.5 border-b border-slate-800/80 text-[10px] font-mono">
-                  <span className={isUser ? 'text-blue-300 font-bold' : 'text-sky-400 font-bold'}>
-                    {isUser ? 'SOC Analyst' : 'SENTINEL AI (LangGraph)'}
-                  </span>
-                  <span className="text-slate-400">
+                <div className="flex items-center justify-between gap-4 mb-3 pb-2 border-b border-slate-800/80 text-[11px] font-mono">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        isUser ? 'bg-blue-400' : 'bg-sky-400'
+                      }`}
+                    />
+                    <span className={isUser ? 'text-blue-300 font-bold' : 'text-sky-400 font-bold'}>
+                      {isUser ? 'SOC Analyst' : 'SENTINEL AI (LangGraph)'}
+                    </span>
+                  </div>
+                  <span className="text-slate-400 text-[10px]">
                     {new Date(m.created_at).toLocaleTimeString()}
                   </span>
                 </div>
@@ -203,23 +217,11 @@ export const ChatAssistant: React.FC<ChatAssistantProps> = ({
                     {m.content}
                   </div>
                 ) : (
-                  renderAssistantMessage(m.content)
-                )}
-
-                {/* Cited Evidence Pills */}
-                {!isUser && m.metadata?.evidence_ids && m.metadata.evidence_ids.length > 0 && (
-                  <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex flex-wrap gap-1.5 items-center">
-                    <span className="text-[10px] text-slate-400 font-medium">Cited Evidence:</span>
-                    {m.metadata.evidence_ids.map((eid) => (
-                      <button
-                        key={eid}
-                        onClick={() => onInspectEvidence?.(eid)}
-                        className="bg-slate-950 text-sky-400 hover:text-sky-300 font-mono text-[10px] px-2 py-0.5 rounded border border-slate-800 hover:border-sky-500 transition"
-                      >
-                        {eid}
-                      </button>
-                    ))}
-                  </div>
+                  <AssistantMessageContent
+                    message={m}
+                    onInspectEvidence={onInspectEvidence}
+                    onSendMessage={onSendMessage}
+                  />
                 )}
               </div>
             </div>
@@ -227,12 +229,12 @@ export const ChatAssistant: React.FC<ChatAssistantProps> = ({
         })}
 
         {loading && (
-          <div className="flex items-center gap-3 text-sky-400 text-xs bg-slate-900/60 border border-slate-800/80 p-3 rounded-lg max-w-md">
-            <Activity className="w-4 h-4 animate-spin text-sky-400" />
+          <div className="flex items-center gap-3 text-sky-400 text-xs bg-slate-900/80 border border-slate-800 p-3.5 rounded-xl max-w-md shadow-md">
+            <Activity className="w-4 h-4 animate-spin text-sky-400 shrink-0" />
             <div className="flex flex-col">
               <span className="font-semibold text-slate-200">Executing LangGraph Workflow...</span>
               <span className="text-[11px] text-slate-400">
-                Planning intent, compiling SQS, executing SIEM search, and mapping ATT&CK
+                Planning intent, compiling SQS, executing SIEM search, and mapping ATT&amp;CK
               </span>
             </div>
           </div>
@@ -243,31 +245,39 @@ export const ChatAssistant: React.FC<ChatAssistantProps> = ({
 
       {/* Input Bar & Suggestions */}
       <div className="p-4 bg-slate-900 border-t border-slate-800 space-y-3">
-        {/* Quick Follow-up Suggestions */}
+        {/* Contextual Quick Follow-up Suggestions */}
         <div className="flex flex-wrap gap-2 text-xs">
-          {[
-            'Did any of those accounts log in successfully afterwards?',
-            'Show top source IP addresses associated with those failures.',
-            'Generate a report for this investigation.',
-          ].map((sug, i) => (
-            <button
-              key={i}
-              onClick={() => onSendMessage(sug)}
-              disabled={loading}
-              className="bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700/60 text-slate-300 text-[11px] px-2.5 py-1 rounded-full transition disabled:opacity-50"
-            >
-              ↳ {sug}
-            </button>
-          ))}
+          {activeFollowUps.map((sug, i) => {
+            const isReportAction = /^generate\s+a\s+report/i.test(sug.trim())
+            if (isReportAction && !activeInvestigationId) return null
+            return (
+              <button
+                key={i}
+                type="button"
+                onClick={() => handleSuggestionClick(sug)}
+                disabled={loading || reportGenerating}
+                className={`text-[11px] px-2.5 py-1 rounded-full transition disabled:opacity-50 border ${
+                  isReportAction
+                    ? 'bg-sky-950/60 hover:bg-sky-900/70 border-sky-700/70 text-sky-300 font-medium'
+                    : 'bg-slate-800/80 hover:bg-slate-700/80 border-slate-700/60 text-slate-300'
+                }`}
+              >
+                {isReportAction ? `📄 ${sug}` : `↳ ${sug}`}
+              </button>
+            )
+          })}
         </div>
 
         {/* Text Input Form */}
         <form onSubmit={handleSubmit} className="flex gap-2">
           <input
+            id="chat-query-input"
+            name="chatQuery"
+            aria-label="Ask a SOC investigation question"
             type="text"
             value={inputMessage}
             onChange={(e) => setInputMessage(e.target.value)}
-            placeholder="Ask an investigation question (e.g. 'Show failed logins for admin', 'Check malware alerts')..."
+            placeholder="Ask an investigation question (e.g. 'Show failed logins or PowerShell activity', 'Check IAM events')..."
             disabled={loading}
             className="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-4 py-2.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-500 transition disabled:opacity-60"
           />

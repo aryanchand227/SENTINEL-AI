@@ -84,3 +84,22 @@ def test_compiler_aggregations_and_source() -> None:
         "date_histogram": {"field": "@timestamp", "fixed_interval": "30m"}
     }
     assert aggs["total_events"] == {"value_count": {"field": "event.id"}}
+
+
+def test_compiler_event_id_matches_doc_id_and_source_field() -> None:
+    req = SearchRequest(
+        filters=[{"field": "event.id", "operator": "eq", "value": "vMqNIqIB_KNfZLrHgX0B"}]
+    )
+    dsl = ElasticsearchDslCompiler.compile(req)
+    filters = dsl["query"]["bool"]["filter"]
+    assert filters == [
+        {
+            "bool": {
+                "should": [
+                    {"ids": {"values": ["vMqNIqIB_KNfZLrHgX0B"]}},
+                    {"term": {"event.id": "vMqNIqIB_KNfZLrHgX0B"}},
+                ],
+                "minimum_should_match": 1,
+            }
+        }
+    ]

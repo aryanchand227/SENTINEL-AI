@@ -111,3 +111,24 @@ def test_intent_planner_uses_configured_provider_and_live_clock() -> None:
     assert spec.time_range is not None
     assert spec.time_range.end > datetime(2026, 11, 17, tzinfo=UTC)
     assert abs((spec.time_range.end - spec.time_range.start).total_seconds() - 12 * 3600) < 5
+
+
+def test_intent_planner_multi_category_iam_and_event_id() -> None:
+    planner = IntentPlanner(provider="elasticsearch")
+
+    or_spec, _ = planner.plan_query(
+        "Show failed logins or PowerShell activity in the last 12 hours"
+    )
+    assert len(or_spec.filters) == 1
+    assert or_spec.filters[0].field == "event.category"
+    assert or_spec.filters[0].value == ["authentication", "process"]
+
+    iam_spec, _ = planner.plan_query("Show recent IAM credential manager events")
+    assert len(iam_spec.filters) == 1
+    assert iam_spec.filters[0].field == "event.category"
+    assert iam_spec.filters[0].value == "iam"
+
+    ev_spec, _ = planner.plan_query("Investigate security event vMqNIqIB_KNfZLrHgX0B")
+    assert len(ev_spec.filters) == 1
+    assert ev_spec.filters[0].field == "event.id"
+    assert ev_spec.filters[0].value == "vMqNIqIB_KNfZLrHgX0B"

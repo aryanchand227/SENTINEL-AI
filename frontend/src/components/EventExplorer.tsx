@@ -13,18 +13,22 @@ import type { CanonicalSecurityEvent } from '../types'
 interface EventExplorerProps {
   events: CanonicalSecurityEvent[]
   loading: boolean
+  initialEventId?: string | null
   onInvestigateEvent: (eventId: string, details: string) => void
 }
 
 export const EventExplorer: React.FC<EventExplorerProps> = ({
   events,
   loading,
+  initialEventId,
   onInvestigateEvent,
 }) => {
-  const [searchTerm, setSearchTerm] = useState('')
+  const [searchTerm, setSearchTerm] = useState(initialEventId || '')
   const [severityFilter, setSeverityFilter] = useState<'all' | 'critical' | 'high' | 'medium' | 'low'>('all')
   const [categoryFilter, setCategoryFilter] = useState<string>('all')
-  const [selectedEvent, setSelectedEvent] = useState<CanonicalSecurityEvent | null>(null)
+  const [selectedEvent, setSelectedEvent] = useState<CanonicalSecurityEvent | null>(() =>
+    initialEventId ? events.find((ev) => ev.event.id === initialEventId) || null : null
+  )
 
   // Extract unique categories
   const categories = useMemo(() => {
@@ -93,6 +97,9 @@ export const EventExplorer: React.FC<EventExplorerProps> = ({
           <div className="relative w-full md:w-80">
             <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
             <input
+              id="event-search-input"
+              name="eventSearch"
+              aria-label="Search security events"
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
@@ -127,6 +134,9 @@ export const EventExplorer: React.FC<EventExplorerProps> = ({
 
           {/* Category Dropdown */}
           <select
+            id="event-category-filter"
+            name="eventCategory"
+            aria-label="Filter by event category"
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
             className="bg-slate-800 border border-slate-700 text-slate-300 text-xs px-2.5 py-1 rounded-md focus:outline-none"
@@ -296,8 +306,26 @@ export const EventExplorer: React.FC<EventExplorerProps> = ({
 
                 <div className="bg-slate-950 p-3 rounded-lg border border-slate-800 space-y-1">
                   <span className="text-[10px] text-slate-400 font-bold uppercase block">Network Endpoints</span>
-                  <div>Source: <span className="font-mono text-slate-200">{selectedEvent.source?.ip || 'N/A'}:{selectedEvent.source?.port || ''}</span></div>
-                  <div>Destination: <span className="font-mono text-slate-200">{selectedEvent.destination?.ip || 'N/A'}:{selectedEvent.destination?.port || ''}</span></div>
+                  <div>
+                    Source:{' '}
+                    <span className="font-mono text-slate-200">
+                      {selectedEvent.source?.ip
+                        ? selectedEvent.source.port
+                          ? `${selectedEvent.source.ip}:${selectedEvent.source.port}`
+                          : selectedEvent.source.ip
+                        : 'N/A'}
+                    </span>
+                  </div>
+                  <div>
+                    Destination:{' '}
+                    <span className="font-mono text-slate-200">
+                      {selectedEvent.destination?.ip
+                        ? selectedEvent.destination.port
+                          ? `${selectedEvent.destination.ip}:${selectedEvent.destination.port}`
+                          : selectedEvent.destination.ip
+                        : 'N/A'}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="bg-slate-950 p-3 rounded-lg border border-slate-800 space-y-1">

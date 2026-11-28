@@ -196,3 +196,41 @@ export function getReportDownloadUrl(downloadPath: string): string {
   if (downloadPath.startsWith('http')) return downloadPath
   return `${import.meta.env.VITE_API_BASE_URL || 'https://sentinel-ai-lsoj.onrender.com'}${downloadPath}`
 }
+
+export async function downloadReportArtifact(
+  downloadPath: string,
+  fallbackFilename: string
+): Promise<void> {
+  const url = getReportDownloadUrl(downloadPath)
+  const token = getAuthToken()
+  const headers: Record<string, string> = {}
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`
+  }
+
+  const res = await fetch(url, { headers })
+  if (!res.ok) {
+    let errText = `HTTP ${res.status}`
+    try {
+      const errData = await res.json()
+      errText = errData.detail || errText
+    } catch {
+      // Ignore non-JSON error payloads
+    }
+    throw new Error(errText)
+  }
+
+  const blob = await res.blob()
+  const disposition = res.headers.get('Content-Disposition') || ''
+  const filenameMatch = disposition.match(/filename="?([^";]+)"?/i)
+  const filename = filenameMatch ? filenameMatch[1] : fallbackFilename
+
+  const objectUrl = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = objectUrl
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+}

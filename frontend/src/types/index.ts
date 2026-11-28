@@ -8,6 +8,33 @@ export interface Finding {
   evidence_ids: string[]
 }
 
+export interface RiskAssessmentSummary {
+  severity: string
+  score: number
+  factors_increased: string[]
+  factors_reduced: string[]
+  limitations?: string[]
+}
+
+export interface AttackCandidateItem {
+  technique_id: string
+  technique_name: string
+  tactic: string
+  confidence: string
+  evidence_ids: string[]
+}
+
+export interface CorrelationItem {
+  correlation_id: string
+  rule_id: string
+  observed_relationship: string
+  rationale: string
+  confidence_label: string
+  entities_involved: string[]
+  related_evidence_ids: string[]
+  alternative_explanations?: string[]
+}
+
 export interface MessageItem {
   id: string
   role: 'user' | 'assistant' | 'system'
@@ -19,6 +46,12 @@ export interface MessageItem {
     findings?: Finding[]
     result_count?: number
     query_spec?: any
+    provider?: string
+    data_mode?: string
+    risk_assessment?: RiskAssessmentSummary | null
+    attack_candidates?: AttackCandidateItem[]
+    correlations?: CorrelationItem[]
+    follow_up_suggestions?: string[]
   } | null
 }
 

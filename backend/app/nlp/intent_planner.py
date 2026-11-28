@@ -74,6 +74,32 @@ class IntentPlanner:
         # Detect Time Window
         time_range = self._extract_time_range(lower, context)
 
+        # Direct event ID lookup (preserve case for Elasticsearch _id values)
+        ev_match = re.search(
+            r"\b(?:security\s+)?event\s+(?:id\s+)?([A-Za-z0-9_-]{8,})\b",
+            prompt,
+        )
+        if ev_match and any(ch.isdigit() or ch in "-_" for ch in ev_match.group(1)):
+            event_id = ev_match.group(1)
+            has_explicit_time = bool(re.search(r"last\s+\d+\s+(?:hour|day)|today", lower))
+            event_window = (
+                time_range
+                if has_explicit_time
+                else TimeRange(start=self._base_time - timedelta(days=7), end=self._base_time)
+            )
+            spec = SentinelQuerySpec(
+                provider=self._provider,
+                time_range=event_window,
+                filters=[
+                    QueryFilter(field="event.id", operator=FilterOperator.EQ, value=event_id)
+                ],
+                sort_field="@timestamp",
+                sort_order="desc",
+                page_size=25,
+                intent=f"Investigate specific security event {event_id}",
+            )
+            return spec, f"Retrieving telemetry for event {event_id}"
+
         # Multi-turn follow-up: "Did any of those accounts log in successfully afterwards?"
         if ("those accounts" in lower or "any of them" in lower) and "success" in lower:
             accounts = context.target_accounts if context else []
@@ -106,37 +132,32 @@ class IntentPlanner:
             )
             return spec, "Checking for successful logins among targeted accounts"
 
-        # Check for SSH brute force or failed logins
-        if "failed" in lower and ("login" in lower or "ssh" in lower or "account" in lower):
-            filters = [
-                QueryFilter(
-                    field="event.category", operator=FilterOperator.EQ, value="authentication"
-                ),
-                QueryFilter(field="event.outcome", operator=FilterOperator.EQ, value="failure"),
-            ]
-            aggs: list[QueryAggregation] = [
-                QueryAggregation(type=AggregationType.TERMS, field="user.name", size=10),
-                QueryAggregation(type=AggregationType.TERMS, field="source.ip", size=5),
-            ]
-
-            spec = SentinelQuerySpec(
-                provider=self._provider,
-                time_range=time_range,
-                filters=filters,
-                aggregations=aggs,
-                sort_field="@timestamp",
-                sort_order="desc",
-                page_size=100,
-                intent="Search authentication failures and aggregate by account and source IP",
-            )
-            return spec, "Identifying failed authentication attempts and affected accounts"
-
         # Top IPs / source IP aggregation
         if "source ip" in lower or "top ip" in lower:
+            ip_filters = (
+                list(context.prior_spec.filters)
+                if context and context.prior_spec
+                else (
+                    [
+                        QueryFilter(
+                            field="event.category",
+                            operator=FilterOperator.EQ,
+                            value="authentication",
+                        ),
+                        QueryFilter(
+                            field="event.outcome",
+                            operator=FilterOperator.EQ,
+                            value="failure",
+                        ),
+                    ]
+                    if "fail" in lower
+                    else []
+                )
+            )
             spec = SentinelQuerySpec(
                 provider=self._provider,
                 time_range=time_range,
-                filters=context.prior_spec.filters if context and context.prior_spec else [],
+                filters=ip_filters,
                 aggregations=[
                     QueryAggregation(type=AggregationType.TERMS, field="source.ip", size=10),
                 ],
@@ -147,39 +168,104 @@ class IntentPlanner:
             )
             return spec, "Aggregating top source IPs"
 
-        # Malware investigation
-        if "malware" in lower or "trojan" in lower:
-            spec = SentinelQuerySpec(
-                provider=self._provider,
-                time_range=time_range,
-                filters=[
-                    QueryFilter(
-                        field="event.category", operator=FilterOperator.EQ, value="malware"
-                    ),
-                ],
-                sort_field="@timestamp",
-                sort_order="desc",
-                page_size=50,
-                intent="Retrieve malware detection alerts",
-            )
-            return spec, "Searching for malware detection alerts"
+        # Category keyword mapping for single and multi-category ("OR") queries
+        category_keywords: list[tuple[str, tuple[str, ...]]] = [
+            (
+                "authentication",
+                ("login", "logon", "ssh", "authentication", "brute force", "credential spray"),
+            ),
+            ("process", ("powershell", "process", "script execution", "encoded command")),
+            ("malware", ("malware", "trojan", "ransomware")),
+            (
+                "network",
+                ("network", "port scan", "service discovery", "outbound", "https", "beaconing"),
+            ),
+            ("iam", ("iam", "credential manager", "group-membership")),
+            ("file", ("file", "cryptographic", "key-file")),
+        ]
+        matched_categories = [
+            cat
+            for cat, keywords in category_keywords
+            if any(kw in lower for kw in keywords)
+        ]
 
-        # Suspicious PowerShell execution
-        if "powershell" in lower or "process" in lower:
+        if len(matched_categories) > 1:
             spec = SentinelQuerySpec(
                 provider=self._provider,
                 time_range=time_range,
                 filters=[
                     QueryFilter(
-                        field="event.category", operator=FilterOperator.EQ, value="process"
-                    ),
+                        field="event.category",
+                        operator=FilterOperator.IN,
+                        value=matched_categories,
+                    )
+                ],
+                aggregations=[
+                    QueryAggregation(type=AggregationType.TERMS, field="event.category", size=10),
+                ],
+                sort_field="@timestamp",
+                sort_order="desc",
+                page_size=100,
+                intent=f"Multi-category investigation ({', '.join(matched_categories)})",
+            )
+            return spec, f"Searching {', '.join(matched_categories)} telemetry"
+
+        if matched_categories == ["authentication"]:
+            auth_filters: list[QueryFilter] = [
+                QueryFilter(
+                    field="event.category", operator=FilterOperator.EQ, value="authentication"
+                )
+            ]
+            auth_aggs: list[QueryAggregation] = [
+                QueryAggregation(type=AggregationType.TERMS, field="user.name", size=10),
+                QueryAggregation(type=AggregationType.TERMS, field="source.ip", size=5),
+            ]
+            is_failure = any(k in lower for k in ("failed", "failure", "brute", "spray"))
+            is_success = not is_failure and ("success" in lower or "successful" in lower)
+            if is_failure:
+                auth_filters.append(
+                    QueryFilter(field="event.outcome", operator=FilterOperator.EQ, value="failure")
+                )
+                auth_intent = (
+                    "Search authentication failures and aggregate by account and source IP"
+                )
+                auth_summary = "Identifying failed authentication attempts and affected accounts"
+            elif is_success:
+                auth_filters.append(
+                    QueryFilter(field="event.outcome", operator=FilterOperator.EQ, value="success")
+                )
+                auth_intent = "Search successful authentications and aggregate by account"
+                auth_summary = "Retrieving successful authentication events"
+            else:
+                auth_intent = "Search authentication telemetry across accounts and sources"
+                auth_summary = "Searching authentication telemetry"
+
+            spec = SentinelQuerySpec(
+                provider=self._provider,
+                time_range=time_range,
+                filters=auth_filters,
+                aggregations=auth_aggs,
+                sort_field="@timestamp",
+                sort_order="desc",
+                page_size=100,
+                intent=auth_intent,
+            )
+            return spec, auth_summary
+
+        if len(matched_categories) == 1:
+            cat = matched_categories[0]
+            spec = SentinelQuerySpec(
+                provider=self._provider,
+                time_range=time_range,
+                filters=[
+                    QueryFilter(field="event.category", operator=FilterOperator.EQ, value=cat),
                 ],
                 sort_field="@timestamp",
                 sort_order="desc",
                 page_size=50,
-                intent="Retrieve suspicious process and PowerShell activity",
+                intent=f"Retrieve {cat} security telemetry",
             )
-            return spec, "Searching for process creation and PowerShell activity"
+            return spec, f"Searching {cat} telemetry"
 
         # Generic default query: all security alerts / events in time window
         spec = SentinelQuerySpec(

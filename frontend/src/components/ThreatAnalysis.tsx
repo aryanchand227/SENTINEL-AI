@@ -4,87 +4,98 @@ import {
   GitBranch,
   Flame,
   AlertTriangle,
+  BarChart3,
 } from 'lucide-react'
-import type { Finding } from '../types'
+import type { CanonicalSecurityEvent, Finding } from '../types'
 
 interface ThreatAnalysisProps {
   activeFindings: Finding[]
+  events?: CanonicalSecurityEvent[]
 }
 
-export const ThreatAnalysis: React.FC<ThreatAnalysisProps> = ({ activeFindings }) => {
+export const ThreatAnalysis: React.FC<ThreatAnalysisProps> = ({ activeFindings, events = [] }) => {
   const mitreTechniques = [
     {
-      id: 'T1110',
-      name: 'Brute Force',
+      id: 'T1110.001',
+      name: 'Brute Force: Password Guessing',
       tactic: 'Credential Access',
       severity: 'High',
       description: 'Adversaries may use brute force techniques to attempt credential guessing or password spraying.',
-      rule: 'CORR_001 (Multiple Failed Logons)',
+      rule: 'CORR_001_AUTH_BRUTE_FORCE_SUCCESS / CORR_002',
     },
     {
       id: 'T1059.001',
-      name: 'PowerShell',
+      name: 'Command and Scripting Interpreter: PowerShell',
       tactic: 'Execution',
       severity: 'Critical',
       description: 'Adversaries may abuse PowerShell commands and scripts for execution and defense evasion.',
-      rule: 'CORR_002 (Suspicious Process Execution)',
+      rule: 'CORR_004_AUTH_TO_PROCESS_EXEC',
     },
     {
       id: 'T1078',
       name: 'Valid Accounts',
       tactic: 'Initial Access / Persistence',
       severity: 'High',
-      description: 'Adversaries may obtain and abuse credentials of existing accounts following successful brute force.',
-      rule: 'CORR_003 (Post-Brute Force Success)',
+      description: 'Adversaries may obtain and abuse credentials of existing accounts across multiple origins.',
+      rule: 'CORR_003_ACCOUNT_MULTI_ORIGIN',
     },
     {
-      id: 'T1071.001',
-      name: 'Web Protocols',
-      tactic: 'Command and Control',
-      severity: 'Critical',
-      description: 'Adversaries may communicate using application layer protocols associated with web traffic (HTTP/S).',
-      rule: 'CORR_004 (Multi-Stage Attack Chain)',
+      id: 'T1021.004',
+      name: 'Remote Services: SSH',
+      tactic: 'Lateral Movement',
+      severity: 'High',
+      description: 'Adversaries may use valid SSH credentials to move laterally across Linux or network hosts.',
+      rule: 'CORR_001 / CORR_004',
     },
     {
-      id: 'T1053.005',
-      name: 'Scheduled Task',
-      tactic: 'Persistence',
+      id: 'T1046',
+      name: 'Network Service Discovery',
+      tactic: 'Discovery',
       severity: 'Medium',
-      description: 'Adversaries may configure task scheduling to execute programs at system startup or on a scheduled basis.',
-      rule: 'Rule ID: persistence_task_created',
+      description: 'Adversaries may scan ports and services across hosts to identify exposed attack surfaces.',
+      rule: 'Telemetry Category: network',
     },
   ]
 
   const correlationRules = [
     {
-      id: 'CORR_001',
-      name: 'Multiple Failed Logons from Same Source',
-      condition: '>= 3 failed logons on user within 15m window',
+      id: 'CORR_001_AUTH_BRUTE_FORCE_SUCCESS',
+      name: 'Brute Force Sequence Followed by Success',
+      condition: 'Multiple authentication failures followed by outcome=success within scope',
       deduction: '+25 Risk Points',
       status: 'ACTIVE',
     },
     {
-      id: 'CORR_002',
-      name: 'Suspicious PowerShell Script Execution',
-      condition: 'powershell.exe with -EncodedCommand or -ExecutionPolicy Bypass',
-      deduction: '+35 Risk Points',
+      id: 'CORR_002_MULTI_ACCOUNT_TARGETING',
+      name: 'Single Source Targeting Multiple Accounts',
+      condition: 'Single source IP targeting 3+ distinct usernames (credential spray)',
+      deduction: '+20 Risk Points',
       status: 'ACTIVE',
     },
     {
-      id: 'CORR_003',
-      name: 'Successful Authentication Following Failures',
-      condition: 'Failure events followed by outcome=success on same account within 1h',
-      deduction: '+30 Risk Points',
+      id: 'CORR_003_ACCOUNT_MULTI_ORIGIN',
+      name: 'Account Authenticated from Multiple Origins',
+      condition: 'Single account logging in successfully from 2+ distinct IP addresses',
+      deduction: '+15 Risk Points',
       status: 'ACTIVE',
     },
     {
-      id: 'CORR_004',
-      name: 'Multi-Stage Attack Chain Correlation',
-      condition: 'Failed logon + privilege escalation + persistence observed within 24h',
-      deduction: '+40 Risk Points',
+      id: 'CORR_004_AUTH_TO_PROCESS_EXEC',
+      name: 'Process Execution Following Authentication',
+      condition: 'Process creation observed on same host after successful logon',
+      deduction: '+10 Risk Points',
       status: 'ACTIVE',
     },
   ]
+
+  // Live telemetry breakdown chart data
+  const categoryCounts = events.reduce((acc, ev) => {
+    const cat = ev.event.category || 'unknown'
+    acc[cat] = (acc[cat] || 0) + 1
+    return acc
+  }, {} as Record<string, number>)
+  const categoryEntries = Object.entries(categoryCounts).sort((a, b) => b[1] - a[1])
+  const maxCategoryCount = categoryEntries.length > 0 ? categoryEntries[0][1] : 1
 
   return (
     <div className="p-6 space-y-6 overflow-y-auto max-w-7xl mx-auto w-full">
@@ -99,6 +110,44 @@ export const ThreatAnalysis: React.FC<ThreatAnalysisProps> = ({ activeFindings }
           Cataloged MITRE ATT&CK techniques, deterministic correlation engine rules (CORR_001 to CORR_004), and transparent risk scoring drivers.
         </p>
       </div>
+
+      {/* Live Telemetry Distribution Visualization */}
+      {categoryEntries.length > 0 && (
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-sky-400" />
+              <h2 className="text-sm font-bold text-slate-100">
+                Telemetry Category Distribution ({events.length} Events Loaded)
+              </h2>
+            </div>
+            <span className="text-xs font-mono text-slate-400">Live Event Breakdown</span>
+          </div>
+
+          <div className="space-y-2.5">
+            {categoryEntries.map(([cat, cnt]) => {
+              const pct = Math.round((cnt / events.length) * 100)
+              const widthPct = Math.max(4, Math.round((cnt / maxCategoryCount) * 100))
+              return (
+                <div key={cat} className="space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span className="font-mono capitalize text-slate-200">{cat}</span>
+                    <span className="font-mono text-slate-400">
+                      {cnt} {cnt === 1 ? 'event' : 'events'} ({pct}%)
+                    </span>
+                  </div>
+                  <div className="w-full h-2.5 bg-slate-950 rounded-full overflow-hidden border border-slate-800">
+                    <div
+                      style={{ width: `${widthPct}%` }}
+                      className="h-full bg-gradient-to-r from-sky-500 to-cyan-400 rounded-full transition-all"
+                    />
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Active Correlated Findings in Scope */}
       {activeFindings.length > 0 && (
